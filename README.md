@@ -12,10 +12,17 @@ Use this path for HTTP workloads, real tokenization, worker IPC, admission,
 prefix caching, streaming, and Prometheus metrics. The offline replay below
 is better for exact token histories and deterministic scheduling.
 
-Install into the environment of a working CPU vLLM checkout. The package
-deliberately leaves the choice of vLLM revision to you. Tested on Linux with
+Pass a Hugging Face model ID or local directory directly to `vllm serve`.
+Each mock worker initializes its tensor-parallel rank with Gloo, constructs
+the vLLM model on PyTorch's meta device, and asks the registered layers for
+their cache requirements. vLLM plans the cache for the requested byte budget.
+The worker skips checkpoint loading and KV tensor allocation. Constructors
+can still allocate small CPU tensors.
+
+Install into a working CPU vLLM environment. The package leaves the vLLM
+revision to you. The worker uses internal V1 interfaces. Tests used Linux,
 Python 3.13.14, vLLM `eb8aff0a4b` and [PR 71224](https://github.com/vllm-project/vllm/pull/71224)
-at `a38fc666c7`. The worker uses internal V1 interfaces.
+at `a38fc666c7`.
 
 ```bash
 # From the simulator repository with the vLLM environment active
@@ -23,28 +30,33 @@ uv pip install .
 export VLLM_TARGET_DEVICE=cpu CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1
 export VLLM_CPU_OMP_THREADS_BIND=nobind VLLM_WORKER_MULTIPROC_METHOD=spawn
 unset VLLM_CPU_KVCACHE_SPACE
-BLOCK=832  # use 64 on the slab PR
 vllm serve Qwen/Qwen3-0.6B --served-model-name kvsim --host 127.0.0.1 \
   --distributed-executor-backend mp --worker-cls kvsim.MockWorker \
-  --tensor-parallel-size 4 --block-size "$BLOCK" --enable-prefix-caching \
-  --kv-cache-memory-bytes 107374182400 --max-model-len 8192 \
+  --language-model-only --enable-prefix-caching --block-size 64 \
+  --kv-cache-memory-bytes 1073741824 --max-model-len 8192 \
   --max-num-batched-tokens 2048 --max-num-seqs 16 \
-  --enforce-eager --no-async-scheduling \
-  --additional-config '{"profile":"q38","token_id":374,"step_ms":2}'
+  --enforce-eager --no-async-scheduling
 ```
 
-The Qwen3-0.6B model provides config, vocabulary and chat template. The
-`q38` profile supplies the captured Qwen3.8-Flash-Next-FP8 TP4 cache
-geometry to the checkout's planner. At 100 GiB per rank the reference
-builds plan 9,884 blocks on main or 3,671 slabs on the PR. Four CPU worker
-processes report this capacity without allocating the KV tensors or loading
-weights. Use a local snapshot path in place of the model ID for offline runs.
+To switch models, change the model ID and the client tokenizer together.
+Remove any old `profile` option. For offline chat, supply the model config,
+tokenizer files and chat template locally. The model must support CPU-side
+construction on meta. Hardware-specific kernels, quantization and backend
+selection can affect initialization or change the cache plan.
 
-For a smaller full-attention example use `--tensor-parallel-size 1`,
-`--block-size 64`, `--kv-cache-memory-bytes 1073741824` and
-`--additional-config '{"profile":"dense"}'`. This default profile derives
-the layers, KV heads, head size and dtype from the serving model. It assumes
-standard K/V tensors with equal head sizes and auto cache dtype.
+For example, to reproduce the Qwen3.8-Flash-Next-FP8 TP4 experiment, use
+the model's own Hugging Face directory, add `--tensor-parallel-size 4`
+and set `--kv-cache-memory-bytes 107374182400` (100 GiB **per rank**).
+The following settings reproduced the original captured capacities.
+
+| vLLM revision | `--block-size` | `smoke.py --expected-blocks` |
+| --- | ---: | ---: |
+| Main reference | 832 | 9884 |
+| Slab PR | 64 | 3671 |
+
+Without an explicit block size, the CPU backend on the main reference
+selected 896 tokens and planned 9,178 blocks. Pin the target block size
+when comparing GPU and CPU cache behavior.
 
 In another terminal, check a repeated 5,000-token prompt and a streaming
 chat response on an idle server. Run AIPerf in a separate environment.
@@ -61,8 +73,10 @@ curl -s http://127.0.0.1:8000/metrics | grep '^vllm:prefix_cache_'
 Use `--num-prefix-prompts 2 --prefix-prompt-length 4096` for shared
 prefixes. Change AIPerf concurrency independently of the scheduler's
 `--max-num-seqs` cap. Restart the server for cold-cache comparisons.
-Set an explicit output length. The worker repeats one ordinary token (374
-decodes to " is" on the example tokenizer) until the server stops generation.
+Use `--additional-config '{"token_id":374,"step_ms":2}'` to override the
+default token or add a delay. Set an explicit output length. The worker
+repeats one token until the server stops generation. The default ID 374
+decodes to " is" on the example tokenizer.
 Choose a valid non-special token for other tokenizers. Identical synthetic
 replies can distort reuse in multi-turn traffic.
 
@@ -91,9 +105,9 @@ including one repeat. The largest gap was **4.12 points**.
 | Twelve prefixes, seed 871 repeated | 39.09% | 40.95% |
 
 Both servers used the same vLLM source and Qwen3-0.6B at TP1 with synchronous
-scheduling. The H200 ran the model in BF16. The CPU worker used
-`profile=dense` and `step_ms=0`. Each server reported 73 blocks of 64 tokens
-(4,672 tokens) with a 512 MiB KV budget. Each run sent 48 requests with
+scheduling. The H200 ran the model in BF16. This validation used
+the earlier dense worker (`e7352d6`) with zero delay. Each server reported
+73 blocks of 64 tokens (4,672 tokens) with a 512 MiB KV budget. Each run sent 48 requests with
 648 prompt tokens including formatting and 16 generated tokens per request.
 Hit rate is cached prompt tokens divided by all 31,104 prompt tokens.
 
@@ -208,6 +222,7 @@ each). The optional `output_token_ids` must have length `output_tokens`.
 
 ## What the layouts represent
 
+Only the offline replay uses fixed layouts.
 The [layout profiles](profiles/layouts.json) apply the `slabs` overrides when
 the imported allocator exposes `SlabPool`. They freeze scheduler-visible group
 policies, block sizes, hash granularity, packing and byte costs from the reference

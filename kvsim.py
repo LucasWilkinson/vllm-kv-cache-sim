@@ -5,102 +5,13 @@ import time
 
 import torch
 
-from vllm.v1.core import block_pool
-from vllm.v1.core.single_type_kv_cache_manager import (
-    CircularBufferManager,
-    FullAttentionManager,
-    MambaManager,
-)
-from vllm.v1.kv_cache_interface import (
-    AttentionSpec,
-    KVCacheLayerConfig,
-    ManagerConfig,
-    MambaSpec,
-    MLAAttentionSpec,
-    MambaAttentionBackendEnum,
-    SparseCacheRole,
-)
+from vllm.config import set_current_vllm_config
+from vllm.model_executor.model_loader.utils import initialize_model
+from vllm.utils.torch_utils import set_default_torch_dtype
 from vllm.v1.outputs import ModelRunnerOutput
+from vllm.v1.worker.cpu.attn_utils import get_kv_cache_layer_configs
+from vllm.v1.worker.gpu_worker import init_worker_distributed_environment
 from vllm.v1.worker.worker_base import CompilationTimes, WorkerBase
-
-
-def q38_layers(block):
-    """Per-rank Qwen3.8-Flash-Next TP4 layout from the replay capture."""
-    layers = {}
-
-    def add(name, count, manager, spec, **params):
-        cfg = ManagerConfig(manager, manager.Params(**params))
-        for i in range(count):
-            layers[f"model.layers.{i}.{name}"] = KVCacheLayerConfig(cfg, spec)
-
-    state = dict(
-        block_size=block, page_size_padded=block * 1024 if block == 832 else None
-    )
-    policy = dict(
-        enable_prefix_caching=True,
-        num_prefill_checkpoint_blocks=1,
-        prefill_checkpoint_alignment=block,
-    )
-    add(
-        "linear_attn",
-        36,
-        MambaManager,
-        MambaSpec(
-            **state,
-            shapes=((3, 2560), (12, 128, 128)),
-            dtypes=(torch.bfloat16, torch.float32),
-            mamba_type=MambaAttentionBackendEnum.GDN_ATTN,
-        ),
-        **policy,
-    )
-    add(
-        "ple",
-        1,
-        MambaManager,
-        MambaSpec(
-            **state,
-            shapes=((9, 10240),),
-            dtypes=(torch.bfloat16,),
-            tp_replicated=True,
-            mamba_type=MambaAttentionBackendEnum.SHORT_CONV,
-        ),
-        **policy,
-    )
-    common = dict(dtype=torch.bfloat16, num_kv_heads=1, dcp_sharded=True)
-    add(
-        "ring",
-        12,
-        CircularBufferManager,
-        AttentionSpec(**common, block_size=4, head_size=140, head_size_v=0),
-    )
-    add(
-        "index",
-        12,
-        FullAttentionManager,
-        MLAAttentionSpec(
-            **common,
-            block_size=block,
-            head_size=128,
-            head_size_v=0,
-            tokens_per_state=4,
-            cache_role=SparseCacheRole.INDEXER,
-        ),
-    )
-    add(
-        "attn",
-        12,
-        FullAttentionManager,
-        AttentionSpec(
-            **common,
-            block_size=block,
-            head_size=256,
-            head_size_v=256,
-            cache_role=SparseCacheRole.SPARSE,
-            topk_buffer_width=2051,
-            is_index_group_leader=True,
-        ),
-    )
-    return layers
 
 
 class MockWorker(WorkerBase):
@@ -108,7 +19,8 @@ class MockWorker(WorkerBase):
         self.device = torch.device("cpu")
         self.prefill = {}
         opts = self.vllm_config.additional_config
-        self.profile = opts.get("profile", "dense")
+        if "profile" in opts:
+            raise ValueError("Remove profile and pass the target model to vllm serve")
         self.token = int(opts.get("token_id", 374))
         self.delay = float(opts.get("step_ms", 0)) / 1000
 
@@ -126,14 +38,24 @@ class MockWorker(WorkerBase):
         if self.speculative_config or self.kv_transfer_config or self.lora_config:
             raise ValueError("Disable speculative decoding, KV transfer and LoRA")
 
+        with set_current_vllm_config(self.vllm_config):
+            init_worker_distributed_environment(
+                self.vllm_config,
+                self.rank,
+                self.distributed_init_method,
+                self.local_rank,
+                backend="gloo",
+            )
+
     def load_model(self, **kwargs):
-        pass
+        with set_default_torch_dtype(self.model_config.dtype), torch.device("meta"):
+            self.model = initialize_model(self.vllm_config)
+
+    def get_model(self):
+        return self.model
 
     def get_supported_tasks(self):
         return ("generate",)
-
-    def get_supported_kv_cache_layouts(self):
-        return ["BLHNC"]
 
     def determine_available_memory(self):
         budget = self.cache_config.kv_cache_memory_bytes
@@ -142,41 +64,7 @@ class MockWorker(WorkerBase):
         return budget
 
     def get_kv_cache_layer_configs(self):
-        block = self.cache_config.block_size
-        pc = self.parallel_config
-        model = self.model_config
-        if self.profile == "q38":
-            expected = 64 if hasattr(block_pool, "SlabPool") else 832
-            if (
-                pc.tensor_parallel_size != 4
-                or block != expected
-                or not self.cache_config.enable_prefix_caching
-            ):
-                raise ValueError(
-                    f"q38 requires TP4, prefix caching and --block-size {expected}"
-                )
-            return q38_layers(block)
-        if (
-            self.profile != "dense"
-            or model.is_hybrid
-            or model.is_deepseek_mla
-            or model.get_sliding_window() is not None
-            or self.cache_config.cache_dtype != "auto"
-        ):
-            raise ValueError(
-                "Use a full-attention model with auto KV dtype or profile q38"
-            )
-        spec = AttentionSpec(
-            block_size=block,
-            num_kv_heads=model.get_num_kv_heads(pc),
-            head_size=model.get_head_size(),
-            dtype=model.dtype,
-        )
-        manager = ManagerConfig(FullAttentionManager, FullAttentionManager.Params())
-        return {
-            f"model.layers.{i}.attn": KVCacheLayerConfig(manager, spec)
-            for i in range(model.get_num_layers(pc))
-        }
+        return get_kv_cache_layer_configs(self.vllm_config)
 
     def initialize_from_config(self, kv_cache_config):
         self.cache_config.num_gpu_blocks = kv_cache_config.num_blocks

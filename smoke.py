@@ -2,10 +2,19 @@
 
 import argparse
 import json
+import re
 from urllib.request import Request, urlopen
 
 
-def check(url):
+def check(url, expected_blocks):
+    if expected_blocks is not None:
+        with urlopen(f"{url}/metrics", timeout=10) as response:
+            line = next(
+                line for line in response if line.startswith(b"vllm:cache_config_info{")
+            )
+        match = re.search(rb'num_gpu_blocks="([0-9]+)"', line)
+        assert match and int(match[1]) == expected_blocks, line
+
     def hits():
         with urlopen(f"{url}/metrics", timeout=10) as r:
             return sum(
@@ -52,4 +61,8 @@ def check(url):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8000")
-    check(parser.parse_args().url.rstrip("/"))
+    parser.add_argument(
+        "--expected-blocks", type=int, help="Check the planned block or slab count"
+    )
+    args = parser.parse_args()
+    check(args.url.rstrip("/"), args.expected_blocks)
