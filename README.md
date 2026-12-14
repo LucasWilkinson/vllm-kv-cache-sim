@@ -74,6 +74,40 @@ as hardware predictions. Use plain text generation without tools, reasoning
 parsers, logprobs, constrained decoding, LoRA, speculative decoding or KV
 transfer. Only single-node tensor parallelism is in scope.
 
+### Validation against an H200
+
+The zero-delay worker matched the H200's prefix hit rate exactly in the
+fixed-order run and when the shared prefixes fit in cache. Under pressure,
+the mock averaged **1.54 percentage points higher** across four runs,
+including one repeat. The largest gap was **4.12 points**.
+
+| Workload | H200 hit rate | Mock hit rate |
+| --- | ---: | ---: |
+| Fixed order, one outstanding request | 38.27% | 38.27% |
+| Two shared prefixes, seed 145 | 75.72% | 75.72% |
+| Twelve prefixes, seed 870 | 42.80% | 43.00% |
+| Twelve prefixes, seed 871 | 38.68% | 42.80% |
+| Twelve prefixes, seed 872 | 45.88% | 45.88% |
+| Twelve prefixes, seed 871 repeated | 39.09% | 40.95% |
+
+Both servers used the same vLLM source and Qwen3-0.6B at TP1 with synchronous
+scheduling. The H200 ran the model in BF16. The CPU worker used
+`profile=dense` and `step_ms=0`. Each server reported 73 blocks of 64 tokens
+(4,672 tokens) with a 512 MiB KV budget. Each run sent 48 requests with
+648 prompt tokens including formatting and 16 generated tokens per request.
+Hit rate is cached prompt tokens divided by all 31,104 prompt tokens.
+
+The five concurrent runs used AIPerf 0.15.0 with streaming chat, concurrency
+4, 512-token shared prefixes and 128-token suffixes. The paired input files
+had identical SHA-256 hashes. From first request start to last response,
+the runs averaged **2.30 s on the H200 and 0.19 s on the mock** (about
+12× faster replay). Faster responses can change request ordering and eviction
+under contention, even with the same inputs.
+
+Neither server preempted a request. This small test covers dense attention
+only. Hybrid models such as Qwen3.8, slab allocation and preemption under load
+still need hardware validation. [Download the per-run counts and timings](validation/qwen3-h200.csv).
+
 ## Run an offline case
 
 Use a Python environment that can import your vLLM checkout and its dependencies.
