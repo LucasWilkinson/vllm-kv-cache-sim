@@ -1,0 +1,370 @@
+{
+  "dsa": {
+    "unit_bytes": 1807872,
+    "budget_bytes": 90393600000,
+    "block": 64,
+    "hash": 64,
+    "groups": [
+      {
+        "manager": "FullAttention",
+        "block": 64,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 1808640
+    }
+  },
+  "ergo": {
+    "unit_bytes": 1048576,
+    "budget_bytes": 111411200000,
+    "block": 64,
+    "hash": 64,
+    "groups": [
+      {
+        "manager": "SlidingWindow",
+        "block": 64,
+        "dcp_sharded": true,
+        "params": {
+          "sliding_window": 512
+        },
+        "repeat": 3
+      },
+      {
+        "manager": "FullAttention",
+        "block": 64,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {}
+  },
+  "gemma": {
+    "unit_bytes": 65536,
+    "budget_bytes": 196608000,
+    "block": 16,
+    "hash": 16,
+    "groups": [
+      {
+        "manager": "SlidingWindow",
+        "block": 16,
+        "dcp_sharded": true,
+        "params": {
+          "sliding_window": 512
+        },
+        "repeat": 6
+      },
+      {
+        "manager": "FullAttention",
+        "block": 16,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {}
+  },
+  "glm": {
+    "unit_bytes": 13415424,
+    "budget_bytes": 80492544000,
+    "block": 1152,
+    "hash": 1152,
+    "groups": [
+      {
+        "manager": "Mamba",
+        "block": 1152,
+        "params": {
+          "enable_prefix_caching": true,
+          "num_prefill_checkpoint_blocks": 1,
+          "prefill_checkpoint_alignment": 16
+        },
+        "repeat": 4
+      },
+      {
+        "manager": "FullAttention",
+        "block": 1152,
+        "dcp_sharded": true
+      },
+      {
+        "manager": "CircularBuffer",
+        "block": 4
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 37222400,
+      "block": 64,
+      "hash": 64,
+      "groups": [
+        {
+          "manager": "Mamba",
+          "block": 64,
+          "params": {
+            "enable_prefix_caching": true,
+            "num_prefill_checkpoint_blocks": 1,
+            "prefill_checkpoint_alignment": 16
+          }
+        },
+        {
+          "manager": "FullAttention",
+          "block": 64,
+          "dcp_sharded": true,
+          "packing": 50
+        },
+        {
+          "manager": "CircularBuffer",
+          "block": 4,
+          "packing": 64
+        }
+      ]
+    }
+  },
+  "inkling2": {
+    "unit_bytes": 524288,
+    "budget_bytes": 55705600000,
+    "block": 64,
+    "hash": 4,
+    "groups": [
+      {
+        "manager": "SlidingWindow",
+        "block": 64,
+        "dcp_sharded": true,
+        "params": {
+          "sliding_window": 1024
+        },
+        "repeat": 5
+      },
+      {
+        "manager": "SlidingWindow",
+        "block": 4,
+        "dcp_sharded": true,
+        "params": {
+          "sliding_window": 4,
+          "same_step_hits": false
+        },
+        "repeat": 6
+      },
+      {
+        "manager": "FullAttention",
+        "block": 64,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {}
+  },
+  "kimi3": {
+    "unit_bytes": 42467328,
+    "budget_bytes": 94277468160,
+    "block": 3072,
+    "hash": 3072,
+    "groups": [
+      {
+        "manager": "Mamba",
+        "block": 3072,
+        "params": {
+          "enable_prefix_caching": true,
+          "num_prefill_checkpoint_blocks": 1,
+          "prefill_checkpoint_alignment": 64
+        },
+        "repeat": 3
+      },
+      {
+        "manager": "FullAttention",
+        "block": 3072,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 113246208,
+      "block": 256,
+      "hash": 256,
+      "groups": [
+        {
+          "manager": "Mamba",
+          "block": 256,
+          "params": {
+            "enable_prefix_caching": true,
+            "num_prefill_checkpoint_blocks": 1,
+            "prefill_checkpoint_alignment": 64
+          }
+        },
+        {
+          "manager": "FullAttention",
+          "block": 256,
+          "dcp_sharded": true,
+          "packing": 32
+        }
+      ]
+    }
+  },
+  "kimi31": {
+    "unit_bytes": 34799616,
+    "budget_bytes": 115882721280,
+    "block": 2048,
+    "hash": 2048,
+    "groups": [
+      {
+        "manager": "Mamba",
+        "block": 2048,
+        "params": {
+          "enable_prefix_caching": true,
+          "num_prefill_checkpoint_blocks": 1,
+          "prefill_checkpoint_alignment": 64
+        },
+        "repeat": 4
+      },
+      {
+        "manager": "FullAttention",
+        "block": 2048,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 113098752,
+      "block": 256,
+      "hash": 256,
+      "groups": [
+        {
+          "manager": "Mamba",
+          "block": 256,
+          "params": {
+            "enable_prefix_caching": true,
+            "num_prefill_checkpoint_blocks": 1,
+            "prefill_checkpoint_alignment": 64
+          }
+        },
+        {
+          "manager": "FullAttention",
+          "block": 256,
+          "dcp_sharded": true,
+          "packing": 26
+        }
+      ]
+    }
+  },
+  "mla": {
+    "unit_bytes": 1990656,
+    "budget_bytes": 99532800000,
+    "block": 64,
+    "hash": 64,
+    "groups": [
+      {
+        "manager": "FullAttention",
+        "block": 64,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {}
+  },
+  "q3": {
+    "unit_bytes": 7340032,
+    "budget_bytes": 367001600000,
+    "block": 64,
+    "hash": 64,
+    "groups": [
+      {
+        "manager": "FullAttention",
+        "block": 64,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {}
+  },
+  "q35": {
+    "unit_bytes": 7077888,
+    "budget_bytes": 1415577600,
+    "block": 576,
+    "hash": 576,
+    "groups": [
+      {
+        "manager": "Mamba",
+        "block": 576,
+        "params": {
+          "enable_prefix_caching": true,
+          "num_prefill_checkpoint_blocks": 1,
+          "prefill_checkpoint_alignment": 576
+        },
+        "repeat": 3
+      },
+      {
+        "manager": "FullAttention",
+        "block": 576,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 19660800,
+      "block": 64,
+      "hash": 64,
+      "groups": [
+        {
+          "manager": "Mamba",
+          "block": 64,
+          "params": {
+            "enable_prefix_caching": true,
+            "num_prefill_checkpoint_blocks": 1,
+            "prefill_checkpoint_alignment": 64
+          }
+        },
+        {
+          "manager": "FullAttention",
+          "block": 64,
+          "dcp_sharded": true,
+          "packing": 25
+        }
+      ]
+    }
+  },
+  "q38": {
+    "unit_bytes": 10862592,
+    "budget_bytes": 89073254400,
+    "block": 832,
+    "hash": 832,
+    "groups": [
+      {
+        "manager": "Mamba",
+        "block": 832,
+        "params": {
+          "enable_prefix_caching": true,
+          "num_prefill_checkpoint_blocks": 1,
+          "prefill_checkpoint_alignment": 832
+        },
+        "repeat": 4
+      },
+      {
+        "manager": "CircularBuffer",
+        "block": 4,
+        "dcp_sharded": true
+      },
+      {
+        "manager": "FullAttention",
+        "block": 832,
+        "dcp_sharded": true
+      }
+    ],
+    "slabs": {
+      "unit_bytes": 29245440,
+      "block": 64,
+      "hash": 64,
+      "groups": [
+        {
+          "manager": "Mamba",
+          "block": 64,
+          "params": {
+            "enable_prefix_caching": true,
+            "num_prefill_checkpoint_blocks": 1,
+            "prefill_checkpoint_alignment": 64
+          }
+        },
+        {
+          "manager": "CircularBuffer",
+          "block": 4,
+          "dcp_sharded": true,
+          "packing": 64
+        },
+        {
+          "manager": "FullAttention",
+          "block": 64,
+          "dcp_sharded": true,
+          "packing": 35
+        }
+      ]
+    }
+  }
+}
