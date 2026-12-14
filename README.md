@@ -1,12 +1,80 @@
 # vLLM KV cache simulator
 
-Replay prompts and predetermined replies on the **real synchronous vLLM scheduler**.
+Replay prompts and predetermined replies offline on the **real synchronous vLLM scheduler**.
 One Python process imports the checkout you choose, calls `Scheduler.schedule()`,
 supplies a `ModelRunnerOutput` and calls `update_from_output()`. This exercises
 admission, prefix lookup, allocation, eviction and preemption without model weights,
 a server, a GPU or a plugin.
 
-## Run a case
+## Serve with a mock worker
+
+Use this path for HTTP workloads, real tokenization, worker IPC, admission,
+prefix caching, streaming, and Prometheus metrics. The offline replay below
+is better for exact token histories and deterministic scheduling.
+
+Install into the environment of a working CPU vLLM checkout. The package
+deliberately leaves the choice of vLLM revision to you. Tested on Linux with
+Python 3.13.14, vLLM `eb8aff0a4b` and [PR 71224](https://github.com/vllm-project/vllm/pull/71224)
+at `a38fc666c7`. The worker uses internal V1 interfaces.
+
+```bash
+# From the simulator repository with the vLLM environment active
+uv pip install .
+export VLLM_TARGET_DEVICE=cpu CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1
+export VLLM_CPU_OMP_THREADS_BIND=nobind VLLM_WORKER_MULTIPROC_METHOD=spawn
+unset VLLM_CPU_KVCACHE_SPACE
+BLOCK=832  # use 64 on the slab PR
+vllm serve Qwen/Qwen3-0.6B --served-model-name kvsim --host 127.0.0.1 \
+  --distributed-executor-backend mp --worker-cls kvsim.MockWorker \
+  --tensor-parallel-size 4 --block-size "$BLOCK" --enable-prefix-caching \
+  --kv-cache-memory-bytes 107374182400 --max-model-len 8192 \
+  --max-num-batched-tokens 2048 --max-num-seqs 16 \
+  --enforce-eager --no-async-scheduling \
+  --additional-config '{"profile":"q38","token_id":374,"step_ms":2}'
+```
+
+The Qwen3-0.6B model provides config, vocabulary and chat template. The
+`q38` profile supplies the captured Qwen3.8-Flash-Next-FP8 TP4 cache
+geometry to the checkout's planner. At 100 GiB per rank the reference
+builds plan 9,884 blocks on main or 3,671 slabs on the PR. Four CPU worker
+processes report this capacity without allocating the KV tensors or loading
+weights. Use a local snapshot path in place of the model ID for offline runs.
+
+For a smaller full-attention example use `--tensor-parallel-size 1`,
+`--block-size 64`, `--kv-cache-memory-bytes 1073741824` and
+`--additional-config '{"profile":"dense"}'`. This default profile derives
+the layers, KV heads, head size and dtype from the serving model. It assumes
+standard K/V tensors with equal head sizes and auto cache dtype.
+
+In another terminal, check a repeated 5,000-token prompt and a streaming
+chat response on an idle server. Run AIPerf in a separate environment.
+
+```bash
+uv run --no-project smoke.py
+uvx --from aiperf==0.15.0 aiperf profile \
+  --model kvsim --url http://127.0.0.1:8000 --endpoint-type chat \
+  --tokenizer Qwen/Qwen3-0.6B --streaming --isl 256 --osl 16 \
+  --concurrency 4 --request-count 16 --ui simple
+curl -s http://127.0.0.1:8000/metrics | grep '^vllm:prefix_cache_'
+```
+
+Use `--num-prefix-prompts 2 --prefix-prompt-length 4096` for shared
+prefixes. Change AIPerf concurrency independently of the scheduler's
+`--max-num-seqs` cap. Restart the server for cold-cache comparisons.
+Set an explicit output length. The worker repeats one ordinary token (374
+decodes to " is" on the example tokenizer) until the server stops generation.
+Choose a valid non-special token for other tokenizers. Identical synthetic
+replies can distort reuse in multi-turn traffic.
+
+`step_ms` adds a fixed delay per nonempty scheduler step on each worker,
+defaulting to zero. The CPU backend runs synchronously. This measures the
+serving stack under synthetic timing and omits GPU computation, collective
+communication and real sampling. Don't interpret AIPerf throughput or latency
+as hardware predictions. Use plain text generation without tools, reasoning
+parsers, logprobs, constrained decoding, LoRA, speculative decoding or KV
+transfer. Only single-node tensor parallelism is in scope.
+
+## Run an offline case
 
 Use a Python environment that can import your vLLM checkout and its dependencies.
 The examples assume you are in this repo and have a neighboring vLLM checkout
