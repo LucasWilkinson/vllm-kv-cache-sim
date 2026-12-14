@@ -1,11 +1,20 @@
-# Replay the Qwen3.8 prefix cache regressions
+# Prefix cache reuse across six model layouts
 
-These are three selected regressions from [vLLM PR #71224](https://github.com/vllm-project/vllm/pull/71224).
-Each run uses the Qwen3.8 Flash Next TP4 cache layout, 100 GiB per rank and
-the real synchronous scheduler on CPU. The chart measures prefix reuse.
-It does not measure GPU throughput or represent the entire AgentX dataset.
+[View the full chart](models.svg) · [Download results](expected.csv) · [Replay commands](#replay-commands)
 
-![Prefix hit rates for agent-6 at concurrency 8 and agent-4 at concurrency 16 and 32](qwen.svg)
+![Prefix hit rates and changes from main across six model layouts on agent-6 and two more Qwen runs on agent-4](models.svg)
+
+The top panel uses **the same 1,024 requests** across all six TP4 layouts.
+The bottom panel shows two more Qwen regressions on a different sample.
+We selected these samples to investigate Qwen losses in
+[vLLM PR #71224](https://github.com/vllm-project/vllm/pull/71224).
+They do not represent a full AgentX run.
+
+The CPU replay runs the real synchronous scheduler with
+[fixed cache layouts](../profiles/layouts.json). Kimi, Ergo and Inkling
+layouts are approximate. The results measure cache reuse, not GPU throughput.
+Each policy gets 100 GiB per rank. A dash means the model has no circular
+buffer in this layout.
 
 ## Download the samples
 
@@ -18,8 +27,7 @@ including subagent calls and skipping empty inputs or outputs.
 | [agent-6.jsonl.gz](https://raw.githubusercontent.com/LucasWilkinson/vllm-kv-cache-sim/main/samples/agent-6.jsonl.gz) | 17–32 | 96,868,864 | 8 | [Sample 6](../profiles/sessions.json#L8) |
 | [agent-4.jsonl.gz](https://raw.githubusercontent.com/LucasWilkinson/vllm-kv-cache-sim/main/samples/agent-4.jsonl.gz) | 1–16 | 88,307,712 | 16 and 32 | [Sample 4](../profiles/sessions.json#L6) |
 
-The concurrency 8 run uses different requests from the other two. Compare
-policies **within a row** to isolate the allocator change.
+Compare policies within a row. Changing samples also changes the prompts.
 
 ## Replay commands
 
@@ -35,32 +43,44 @@ export SLABS="$PWD/../vllm-slabs"   # a38fc666c7
 export PY="$VLLM_DIR/.venv/bin/python"
 export VLLM_TARGET_DEVICE=cpu HF_HUB_OFFLINE=1
 
-# Arguments are sample number, concurrency and policy.
-# Run these sequentially. Each invocation decompresses its sample.
-for policy in main exclusive shared exclusive-ring1 shared-ring1; do
-    bash samples/qwen.sh 6 8 "$policy"
+# Arguments are layout, sample number, concurrency and policy.
+# One example for GLM-5.3-Flash
+bash samples/replay.sh glm 6 8 shared
+
+# Top panel
+for model in q38 glm kimi3 kimi31 ergo inkling2; do
+    for policy in main exclusive shared; do
+        bash samples/replay.sh "$model" 6 8 "$policy"
+    done
+done
+for model in q38 glm; do
+    for policy in exclusive-ring1 shared-ring1; do
+        bash samples/replay.sh "$model" 6 8 "$policy"
+    done
 done
 
-for policy in main exclusive shared shared-ring1; do
-    bash samples/qwen.sh 4 16 "$policy"
-    bash samples/qwen.sh 4 32 "$policy"
+# Bottom panel
+for policy in main exclusive shared exclusive-ring1 shared-ring1; do
+    bash samples/replay.sh q38 4 16 "$policy"
+    bash samples/replay.sh q38 4 32 "$policy"
 done
 ```
 
-For a single run, use `bash samples/qwen.sh 6 8 shared`. Check the JSON in
-`artifacts/agent-6-c8-shared.json` against [expected results](expected.csv).
-The original shared run reused **867,968 of 96,868,864 tokens**. Use the
-signature column to check the exact scheduling sequence. CPU timings vary.
+Check `artifacts/glm-agent-6-c8-shared.json` against [expected results](expected.csv).
+The CSV includes the layout key used by the script, token counts, preemptions
+and a signature for checking the exact scheduling sequence. Qwen keeps its
+original filenames without a layout prefix, and `bash samples/qwen.sh 6 8 shared`
+still works.
 
-[The script](qwen.sh) runs `replay.py` with a 1,048,576-token context, a
+[The script](replay.sh) runs `replay.py` with a 1,048,576-token context, a
 16,384-token batch budget and `--overlap`. This infers reply tokens from
 the next prompt where possible. The trace has no recorded reply IDs.
 Requests follow session dependencies and ignore wall-clock arrival times.
 
 **Ring = 1** changes only the circular buffer pool's `slab_reserve` from
 4,096 to one in the replay process. The ring holds one block per request.
-The original estimate exceeded the entire 3,671-slab pool, limiting fresh
-slab allocations and forcing reuse of cached attention blocks. This is a
+For Qwen the original estimate exceeded the entire 3,671-slab pool, limiting
+fresh slab allocations and forcing reuse of cached attention blocks. This is a
 diagnostic override. The script leaves both vLLM checkouts untouched.
 
 ## Source and verification

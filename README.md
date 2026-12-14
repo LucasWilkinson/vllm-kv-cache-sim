@@ -172,8 +172,9 @@ main and 526,848 on the slab branch. Both finish with zero preemptions.
 
 ## Replay AgentX
 
-[Reproduce the three Qwen3.8 regressions](samples/README.md) with two small
-downloads, a labeled chart and exact commands for each allocator policy.
+[Compare six cache layouts on the same 1,024 requests](samples/README.md).
+The chart includes GLM-5.3-Flash, Kimi K3, Kimi K3.1 Pro, Qwen3.8 Flash Next,
+Ergo and Inkling-2 Mini. Both samples and all replay commands are included.
 
 Download the [SemiAnalysis public trace](https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126)
 once (1.85 GB). Preparation verifies the file checksum and extracts the nine
